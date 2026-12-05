@@ -17,13 +17,12 @@
 #   runtime          — final image: venv + backend src + built dist
 
 # ---- frontend-base ----
-FROM node:24-alpine AS frontend-base
+FROM node:26-alpine AS frontend-base
 WORKDIR /app
 # Install pnpm via npm rather than corepack. Corepack is deprecated and
 # was unbundled in Node 25 (``corepack enable`` fails with not-found
-# there); node:24-alpine still ships it, but going through npm keeps
-# this line working across both and needs no change when the base moves
-# forward again.
+# on node:26-alpine too), so going through npm is the route that keeps
+# working when the base moves forward.
 RUN npm install -g pnpm@10.33.1
 
 # ---- frontend-dev ----
