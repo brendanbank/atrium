@@ -78,7 +78,7 @@
       "postcss-selector-parser": "^7.1.6",
       "browserslist": "^4.28.8",
       "follow-redirects": "^1.16.2",
-      "minimatch": "^11.0.3",
+      "minimatch": "^11.0.11",
       "zod": "^4.6.7"
     }
   },
