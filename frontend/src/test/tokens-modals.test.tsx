@@ -149,6 +149,24 @@ function wrap(ui: React.ReactNode) {
   );
 }
 
+// Find a Combobox option by its label. jsdom never computes layout, so
+// floating-ui never positions the Popover dropdown and it keeps its
+// pre-position inline styles: ``display: none`` (since Mantine v9.3) and
+// ``visibility: hidden`` (since v9.9). ``hidden: true`` gets past the
+// first, but visibility is inherited, so the option's text node counts
+// as hidden too and its accessible name is empty: ``findByRole('option',
+// { name })`` can no longer match. Match on the text instead. The options
+// are still in the DOM and clickable.
+async function findOption(label: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const option = screen
+      .getAllByRole('option', { hidden: true })
+      .find((el) => el.textContent === label);
+    if (!option) throw new Error(`no option labelled ${label}`);
+    return option;
+  });
+}
+
 describe('TokenCreateModal', () => {
   afterEach(() => {
     cleanup();
@@ -192,14 +210,9 @@ describe('TokenCreateModal', () => {
       target: { value: 'CI sidecar' },
     });
 
-    // Open the MultiSelect dropdown and click the option. ``hidden: true``
-    // is required since Mantine v9.3: the Combobox renders its options
-    // inside a Popover dropdown that floating-ui positions on open, and
-    // jsdom never computes that layout, so the dropdown keeps its initial
-    // inline ``display: none`` and the options stay out of the
-    // accessibility tree. They are still in the DOM and clickable.
+    // Open the MultiSelect dropdown and click the option (see findOption).
     fireEvent.click(dialog.querySelector('[data-testid="token-create-scopes"]')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'user.manage', hidden: true }));
+    fireEvent.click(await findOption('user.manage'));
 
     fireEvent.click(dialog.querySelector('[data-testid="token-create-submit"]')!);
 
@@ -240,7 +253,7 @@ describe('TokenCreateModal', () => {
       target: { value: 'overreach' },
     });
     fireEvent.click(dialog.querySelector('[data-testid="token-create-scopes"]')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'user.manage', hidden: true }));
+    fireEvent.click(await findOption('user.manage'));
     fireEvent.click(dialog.querySelector('[data-testid="token-create-submit"]')!);
 
     expect(await screen.findByText('Scope not held')).toBeInTheDocument();
@@ -262,7 +275,7 @@ describe('TokenCreateModal', () => {
     );
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(dialog.querySelector('[data-testid="token-create-scopes"]')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'user.manage', hidden: true }));
+    fireEvent.click(await findOption('user.manage'));
     // Submit by dispatching the form-level event so jsdom routes it
     // through Mantine's ``onSubmit`` wrapper. Clicking the submit
     // button alone doesn't bubble up reliably in jsdom + Mantine v9
