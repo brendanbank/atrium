@@ -366,10 +366,12 @@ def cmd_notes(version: str) -> int:
     out += [
         lead,
         "",
-        "Nothing in atrium's own code changed. There are no database "
-        "migrations, no new environment variables and nothing on the host "
-        "extension contract moved. If you run atrium in production, bump the "
-        "image pin and redeploy. That is the whole upgrade.",
+        (
+            "Nothing in atrium's own code changed. There are no database "
+            "migrations, no new environment variables and nothing on the host "
+            "extension contract moved. If you run atrium in production, bump the "
+            "image pin and redeploy. That is the whole upgrade."
+        ),
         "",
     ]
 
@@ -401,10 +403,12 @@ def cmd_notes(version: str) -> int:
     out += [
         "## Host bundle impact",
         "",
-        f"No host-facing changes. The host SDK packages moved to `{version}` in "
-        "lockstep with the image but carry no changes, so bumping them is "
-        f"optional. See the [v{version} row](https://github.com/{REPO}/blob/"
-        "master/docs/compat-matrix.md) in the compatibility matrix.",
+        (
+            f"No host-facing changes. The host SDK packages moved to `{version}` in "
+            "lockstep with the image but carry no changes, so bumping them is "
+            f"optional. See the [v{version} row](https://github.com/{REPO}/blob/"
+            "master/docs/compat-matrix.md) in the compatibility matrix."
+        ),
         "",
     ]
 
