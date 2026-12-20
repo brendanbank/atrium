@@ -3,7 +3,7 @@
 
 from typing import Any
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, IntegerIDMixin
 
@@ -132,7 +132,7 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         # surface as a 500 on /auth/forgot-password (which is called
         # unauthenticated and would leak the failure).
         from app.db import get_session_factory
-        from app.email.sender import send_and_log
+        from app.email.sender import send_and_log, user_context
         from app.settings import get_settings
 
         reset_url = (
@@ -145,7 +145,7 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
                     template="password_reset",
                     to=[user.email],
                     context={
-                        "user": user,
+                        "user": user_context(user),
                         "reset_url": reset_url,
                         "recipient": {
                             "email": user.email.lower(),
@@ -174,6 +174,60 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
             email=user.email,
         )
 
+    async def update(
+        self,
+        user_update: Any,
+        user: User,
+        safe: bool = False,
+        request: Request | None = None,
+    ) -> User:
+        """Require the current password to change the password or email.
+
+        Without it, anyone holding a session cookie (a shared computer,
+        a stolen cookie) could take the account over by pointing the
+        email at themselves and running a password reset.
+        """
+        data = user_update.model_dump(exclude_unset=True)
+        changing_password = data.get("password") is not None
+        new_email = data.get("email")
+        changing_email = (
+            new_email is not None and new_email.lower() != user.email.lower()
+        )
+        if changing_password or changing_email:
+            current = data.get("current_password") or ""
+            verified, _ = self.password_helper.verify_and_update(
+                current, user.hashed_password
+            )
+            if not current or not verified:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={"code": "current_password_invalid"},
+                )
+        return await super().update(user_update, user, safe, request)
+
+    async def on_after_update(
+        self,
+        user: User,
+        update_dict: dict[str, Any],
+        request: Request | None = None,
+    ) -> None:
+        # A changed password or email ends every other session, so an
+        # attacker who already had one is logged out along with them.
+        if "password" in update_dict or "email" in update_dict:
+            await _revoke_sessions(
+                self.user_db.session,
+                user.id,
+                keep_sid=_sid_from_request(request),
+            )
+
+    async def on_after_reset_password(
+        self, user: User, request: Request | None = None
+    ) -> None:
+        # A reset is how a user recovers a compromised account, so it
+        # must log out every existing session, the attacker's included.
+        await _revoke_sessions(self.user_db.session, user.id, keep_sid=None)
+        log.info("user.password_reset", user_id=user.id)
+
     async def validate_password(self, password: str, user: Any) -> None:
         # The configurable policy supersedes the old hardcoded floor —
         # ``password_min_length`` defaults to 8 so existing behaviour is
@@ -185,6 +239,38 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         await validate_password_against_policy(
             self.user_db.session, password
         )
+
+
+def _sid_from_request(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    token = request.cookies.get("atrium_auth")
+    if not token:
+        return None
+    import jwt as pyjwt
+
+    try:
+        return pyjwt.decode(token, options={"verify_signature": False}).get("sid")
+    except Exception:
+        return None
+
+
+async def _revoke_sessions(session: Any, user_id: int, keep_sid: str | None) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from app.models.auth_session import AuthSession
+
+    stmt = (
+        update(AuthSession)
+        .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC).replace(tzinfo=None))
+    )
+    if keep_sid is not None:
+        stmt = stmt.where(AuthSession.session_id != keep_sid)
+    await session.execute(stmt)
+    await session.commit()
 
 
 async def get_user_manager(

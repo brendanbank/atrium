@@ -67,11 +67,52 @@ class _SlidingWindow:
 _window = _SlidingWindow()
 
 
+# Wrong 2FA codes, per user. A 6-digit TOTP with a +-1 step window has
+# 3 valid codes in 10^6, so without a cap a script holding the password
+# finds one in well under an hour. Five misses per five minutes makes
+# that take months. Keyed on the user, not the IP, so spreading the
+# guesses over many addresses doesn't help.
+TWO_FACTOR_MAX_FAILURES = 5
+TWO_FACTOR_WINDOW_SECONDS = 300
+_two_factor_failures: dict[int, deque[float]] = defaultdict(deque)
+
+
+def _trimmed_failures(user_id: int) -> deque[float]:
+    q = _two_factor_failures[user_id]
+    cutoff = time.monotonic() - TWO_FACTOR_WINDOW_SECONDS
+    while q and q[0] < cutoff:
+        q.popleft()
+    return q
+
+
+def enforce_two_factor_attempt_limit(user_id: int) -> None:
+    """Raise 429 when the user has used up their wrong-code budget."""
+    from fastapi import HTTPException
+
+    if len(_trimmed_failures(user_id)) >= TWO_FACTOR_MAX_FAILURES:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "too_many_attempts"},
+            headers={"Retry-After": str(TWO_FACTOR_WINDOW_SECONDS)},
+        )
+
+
+def record_two_factor_failure(user_id: int) -> None:
+    _trimmed_failures(user_id).append(time.monotonic())
+
+
+def reset_two_factor_failures() -> None:
+    """Test hook: forget every recorded failure."""
+    _two_factor_failures.clear()
+
+
 def _client_ip(request: Request) -> str:
-    # nginx rewrites X-Forwarded-For → client.host upstream via
-    # set_real_ip_from, so request.client.host is already the real
-    # client IP in prod. In dev (direct hit to uvicorn) it's the
-    # docker bridge, which is fine for per-caller limiting.
+    # nginx sends the client address it trusts as X-Forwarded-For, and
+    # uvicorn copies it into request.client because the image sets
+    # FORWARDED_ALLOW_IPS to the private ranges the proxy lives in.
+    # Without that every request would share the proxy's address. In
+    # dev (direct hit to uvicorn) it's the docker bridge, which is fine
+    # for per-caller limiting.
     return request.client.host if request.client else "unknown"
 
 

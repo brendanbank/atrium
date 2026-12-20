@@ -36,7 +36,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.backend import _now_naive
-from app.auth.users import current_user, current_user_partial
+from app.auth.rbac import require_cookie_auth
+from app.auth.users import current_user_enrolling, current_user_partial
 from app.db import get_session
 from app.email.sender import send_and_log
 from app.models.auth import User
@@ -44,6 +45,10 @@ from app.models.auth_session import AuthSession
 from app.models.email_otp import EmailOTPChallenge, UserEmailOTP
 from app.models.user_totp import UserTOTP
 from app.services.audit import record as record_audit
+from app.services.rate_limit import (
+    enforce_two_factor_attempt_limit,
+    record_two_factor_failure,
+)
 
 router = APIRouter(prefix="/auth/email-otp", tags=["auth"])
 
@@ -165,7 +170,7 @@ async def _issue_code_and_email(
 
 @router.post("/setup", status_code=status.HTTP_204_NO_CONTENT)
 async def setup(
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Start email-OTP enrollment: create the row (unconfirmed) and
@@ -203,7 +208,7 @@ async def setup(
 async def confirm(
     payload: EmailOTPCodePayload,
     request: Request,
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Validate the confirmation code, set ``confirmed_at``, and
@@ -224,7 +229,9 @@ async def confirm(
             detail="email OTP already enrolled",
         )
 
+    enforce_two_factor_attempt_limit(user.id)
     if not await _consume_valid_code(session, user.id, payload.code):
+        record_two_factor_failure(user.id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid or expired code",
@@ -290,7 +297,9 @@ async def verify(
             detail="email OTP not enrolled",
         )
 
+    enforce_two_factor_attempt_limit(user.id)
     if not await _consume_valid_code(session, user.id, payload.code):
+        record_two_factor_failure(user.id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid or expired code",
@@ -310,7 +319,7 @@ async def verify(
 
 @router.post("/disable", status_code=status.HTTP_204_NO_CONTENT)
 async def disable(
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """User-driven opt-out. Refuses if it would leave the account

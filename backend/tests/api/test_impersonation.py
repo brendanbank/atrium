@@ -157,15 +157,14 @@ async def test_impersonation_inherits_totp_passed_both_ways(client, engine):
     assert r.status_code == 200
     assert r.json()["id"] == super_admin.id
 
-    # Belt-and-braces: assert the two freshly-minted rows are flagged.
+    # Belt-and-braces: stopping replaces both the impersonation session
+    # and the actor's parked session with one fresh, fully verified
+    # session for the actor.
     async with factory() as s:
-        rows = (
+        live = (
             await s.execute(
-                select(AuthSession)
-                .where(AuthSession.revoked_at.is_(None))
-                .order_by(AuthSession.issued_at.desc())
-                .limit(2)
+                select(AuthSession).where(AuthSession.revoked_at.is_(None))
             )
         ).scalars().all()
-        assert len(rows) >= 2
-        assert all(r.totp_passed for r in rows)
+        assert [r.user_id for r in live] == [super_admin.id]
+        assert live[0].totp_passed

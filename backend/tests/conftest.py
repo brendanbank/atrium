@@ -214,6 +214,18 @@ def _default_hibp_fail_open(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_two_factor_failures():
+    """The wrong-2FA-code counter is in-process and keyed on user id,
+    and ids restart after each test's TRUNCATE, so clear it between
+    tests."""
+    from app.services.rate_limit import reset_two_factor_failures
+
+    reset_two_factor_failures()
+    yield
+    reset_two_factor_failures()
+
+
+@pytest.fixture(autouse=True)
 def _auto_pass_2fa(monkeypatch, request):
     """Make every freshly-issued ``AuthSession`` row full-access
     (``totp_passed=True``) by default so tests that just need an

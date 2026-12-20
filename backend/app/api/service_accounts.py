@@ -35,6 +35,7 @@ from app.auth.pat_format import generate_token
 from app.auth.pat_hashing import hash_token
 from app.auth.rbac import (
     assign_role,
+    ensure_can_grant_roles,
     get_user_permissions,
     require_cookie_auth,
     require_perm,
@@ -158,6 +159,9 @@ async def create_service_account(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"unknown role codes: {sorted(unknown)}",
             )
+        # A service account must not hold roles its creator couldn't
+        # grant directly.
+        await ensure_can_grant_roles(session, actor_perms, payload.role_codes)
 
     now = _utcnow()
     # Hash a fresh 32-byte random secret nobody ever knows. The

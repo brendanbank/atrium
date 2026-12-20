@@ -191,7 +191,10 @@
     "deleteAccountConfirm": "Supprimer le compte",
     "deleteAccountCancel": "Annuler",
     "deleteAccountWrongPassword": "Mot de passe incorrect.",
-    "deleteAccountFailed": "Le compte n'a pas pu être supprimé."
+    "deleteAccountFailed": "Le compte n'a pas pu être supprimé.",
+    "currentPassword": "Mot de passe actuel",
+    "currentPasswordRequired": "Saisissez votre mot de passe actuel pour effectuer ce changement.",
+    "currentPasswordInvalid": "Votre mot de passe actuel est incorrect."
   },
   "admin": {
     "saved": "Enregistré",

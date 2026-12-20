@@ -176,6 +176,55 @@ async def current_user(
     return user
 
 
+async def current_user_enrolling(
+    request: Request,
+    user: User = Depends(current_user_partial),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """Gate for the routes that add, confirm or remove a second factor.
+
+    A password-only (partial) session may enrol only when the user has
+    no confirmed factor yet: that is the first-enrolment path for
+    roles listed in ``auth.require_2fa_for_roles``. Once the user holds
+    any factor, changing their factors needs a full session; otherwise
+    anyone with the password could register their own authenticator,
+    have the session promoted, and skip the challenge entirely.
+    """
+    sid = _sid_from_cookie(request)
+    if sid is not None:
+        row = (
+            await session.execute(
+                select(AuthSession).where(AuthSession.session_id == sid)
+            )
+        ).scalar_one_or_none()
+        if row is not None and row.totp_passed:
+            return user
+    if await user_has_any_2fa(session, user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "totp_required"},
+        )
+    return user
+
+
+async def require_full_session_for_writes(
+    request: Request,
+    user: User | None = Depends(_current_user_or_none),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Router-level guard for fastapi-users' ``/users`` router.
+
+    That router authenticates with its own dependency, which accepts a
+    password-only (partial) session. Reads stay open so the SPA can
+    probe ``GET /users/me`` mid-login, but ``PATCH /users/me`` must not
+    let someone who only knows the password change the account's email
+    or password before passing 2FA.
+    """
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    await current_user(request, user, session)
+
+
 async def current_user_streaming(
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),

@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.backend import _now_naive
-from app.auth.users import current_user
+from app.auth.rbac import require_cookie_auth
 from app.db import get_session
 from app.models.auth import User
 from app.models.auth_session import AuthSession
@@ -41,7 +41,7 @@ class AuthSessionRead(BaseModel):
 @router.get("/sessions", response_model=list[AuthSessionRead])
 async def list_active_sessions(
     request: Request,
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> list[AuthSessionRead]:
     """Active sessions for the calling user. Ordered newest first."""
@@ -83,7 +83,7 @@ async def list_active_sessions(
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
 async def logout_all(
     response: Response,
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Revoke every active session for the calling user, including

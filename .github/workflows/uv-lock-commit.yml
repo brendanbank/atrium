@@ -34,7 +34,9 @@ jobs:
     if: >
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.actor.login == 'dependabot[bot]'
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-latest
     steps:
       - name: Download uv.lock artifact
@@ -61,6 +63,11 @@ jobs:
           # Same token and fallback as pnpm-lock-commit.yml.
           GH_TOKEN: ${{ secrets.DEPENDABOT_LOCKFILE_TOKEN || secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          # Trusted values from the event itself, to check the
+          # artifact's metadata against. The artifact was written by
+          # the unprivileged run and can't be trusted on its own.
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         # Whole step is bash with ``set -euo pipefail`` and explicit
         # env vars — nothing comes from ``${{ ... }}`` interpolation,
         # and nothing from the artifact is fed to a shell unquoted.
@@ -75,6 +82,19 @@ jobs:
           [[ "$NUMBER"   =~ ^[0-9]+$ ]]            || { echo "bad PR number"  >&2; exit 1; }
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]      || { echo "bad SHA"        >&2; exit 1; }
           [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]  || { echo "bad ref"        >&2; exit 1; }
+
+          # Bind the artifact to the run that produced it and to a real
+          # Dependabot PR in this repository. Without this, a run from a
+          # fork could name any branch here and have this job push a
+          # lockfile of its choosing to it with the write token.
+          [ "$HEAD_REF" = "$RUN_HEAD_BRANCH" ] || { echo "ref does not match the run" >&2; exit 1; }
+          [ "$HEAD_SHA" = "$RUN_HEAD_SHA" ]    || { echo "SHA does not match the run" >&2; exit 1; }
+          [[ "$HEAD_REF" == dependabot/* ]]    || { echo "not a Dependabot branch"    >&2; exit 1; }
+          PR_CHECK=$(gh api -H "Accept: application/vnd.github+json" \
+            "repos/$REPO/pulls/$NUMBER" \
+            --jq '[.user.login, .head.ref, .head.repo.full_name, .state] | @tsv')
+          EXPECTED=$(printf '%s\t%s\t%s\t%s' "dependabot[bot]" "$HEAD_REF" "$REPO" "open")
+          [ "$PR_CHECK" = "$EXPECTED" ] || { echo "PR #$NUMBER is not an open Dependabot PR for $HEAD_REF" >&2; exit 1; }
 
           # Fetch the current uv.lock blob SHA on the PR branch via
           # the Contents API — needed for the conditional update.

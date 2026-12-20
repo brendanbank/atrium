@@ -23,12 +23,17 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi_users.jwt import decode_jwt, generate_jwt
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.backend import DBSessionJWTStrategy, auth_backend
+from app.auth.backend import DBSessionJWTStrategy, _now_naive, auth_backend
 from app.auth.manager import UserManager, get_user_manager
-from app.auth.rbac import get_user_permissions, require_perm
+from app.auth.rbac import (
+    _sid_from_request,
+    get_user_permissions,
+    require_cookie_auth,
+    require_perm,
+)
 from app.auth.users import current_user
 from app.db import get_session
 from app.models.auth import User
@@ -52,21 +57,41 @@ def _impersonator_ttl() -> int:
     return get_settings().jwt_access_token_expire_minutes * 60
 
 
-def _sign_impersonator(actor_user_id: int) -> str:
+def _sign_impersonator(
+    actor_user_id: int, *, actor_sid: str | None, target_sid: str
+) -> str:
+    # ``tsid`` binds the cookie to the one impersonation session it was
+    # issued with, and ``asid`` to the actor's own session. A cookie
+    # left behind after a plain logout no longer matches the next
+    # person's session, so it can't be replayed into a super_admin
+    # login.
     return generate_jwt(
-        data={"sub": str(actor_user_id), "aud": IMPERSONATOR_AUDIENCE},
+        data={
+            "sub": str(actor_user_id),
+            "aud": IMPERSONATOR_AUDIENCE,
+            "asid": actor_sid,
+            "tsid": target_sid,
+        },
         secret=get_settings().jwt_secret,
         lifetime_seconds=_impersonator_ttl(),
     )
 
 
-def _read_impersonator(token: str) -> int:
+def _decode_impersonator(token: str, auth_sid: str | None) -> dict:
     data = decode_jwt(
         token,
         secret=get_settings().jwt_secret,
         audience=IMPERSONATOR_AUDIENCE,
     )
-    return int(data["sub"])
+    if not auth_sid or data.get("tsid") != auth_sid:
+        raise ValueError("impersonator cookie belongs to another session")
+    return data
+
+
+def _read_impersonator(token: str, auth_sid: str | None) -> int:
+    """Actor id from the impersonator cookie, valid only alongside the
+    impersonation session it was issued with (``auth_sid``)."""
+    return int(_decode_impersonator(token, auth_sid)["sub"])
 
 
 def _set_impersonator_cookie(response: Response, token: str) -> None:
@@ -100,7 +125,7 @@ async def _issue_auth_cookie_for(
     session: AsyncSession,
     *,
     skip_2fa: bool = False,
-) -> None:
+) -> str:
     """Mint a JWT for ``user`` and set it as the auth cookie via the
     configured backend. We borrow the real backend's login() helper so
     cookie name/flags stay in sync with the login endpoint.
@@ -125,13 +150,13 @@ async def _issue_auth_cookie_for(
         lifetime_seconds=settings.jwt_access_token_expire_minutes * 60,
     )
     token = await strategy.write_token(user)
+    decoded = decode_jwt(
+        token,
+        secret=settings.jwt_secret,
+        audience=strategy.token_audience,
+    )
 
     if skip_2fa:
-        decoded = decode_jwt(
-            token,
-            secret=settings.jwt_secret,
-            audience=strategy.token_audience,
-        )
         await session.execute(
             update(AuthSession)
             .where(AuthSession.session_id == decoded["sid"])
@@ -143,13 +168,18 @@ async def _issue_auth_cookie_for(
     for key, value in login_response.headers.items():
         if key.lower() == "set-cookie":
             response.headers.append("set-cookie", value)
+    return decoded["sid"]
 
 
 @router.post("/users/{user_id}/impersonate", status_code=status.HTTP_200_OK)
 async def start_impersonation(
     user_id: int,
+    request: Request,
     response: Response,
     actor: User = Depends(require_perm("user.impersonate")),
+    # Browser sessions only: a PAT holding ``user.impersonate`` must not
+    # be able to turn itself into cookie sessions.
+    _cookie: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
     user_manager: UserManager = Depends(get_user_manager),
 ) -> dict:
@@ -188,10 +218,17 @@ async def start_impersonation(
     )
     await session.commit()
 
-    await _issue_auth_cookie_for(
+    target_sid = await _issue_auth_cookie_for(
         response, target, user_manager, session, skip_2fa=True
     )
-    _set_impersonator_cookie(response, _sign_impersonator(actor.id))
+    _set_impersonator_cookie(
+        response,
+        _sign_impersonator(
+            actor.id,
+            actor_sid=_sid_from_request(request),
+            target_sid=target_sid,
+        ),
+    )
     return {
         "id": target.id,
         "email": target.email,
@@ -213,9 +250,12 @@ async def stop_impersonation(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="not currently impersonating",
         )
+    current_sid = _sid_from_request(request)
     try:
-        actor_id = _read_impersonator(token)
+        claims = _decode_impersonator(token, current_sid)
+        actor_id = int(claims["sub"])
     except Exception as exc:
+        _clear_impersonator_cookie(response)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="impersonation cookie invalid or expired",
@@ -228,6 +268,45 @@ async def stop_impersonation(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="original user is no longer available",
         )
+
+    # Stopping hands back a full session for the actor without a 2FA
+    # challenge. That is only safe while the actor's own session, the
+    # one they impersonated from, is still live and fully verified, and
+    # while they still hold ``user.impersonate``.
+    actor_session = None
+    if claims.get("asid"):
+        actor_session = (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.session_id == claims["asid"],
+                    AuthSession.user_id == actor.id,
+                )
+            )
+        ).scalar_one_or_none()
+    now = _now_naive()
+    if (
+        actor_session is None
+        or actor_session.revoked_at is not None
+        or not actor_session.totp_passed
+        or actor_session.expires_at <= now
+        or "user.impersonate" not in await get_user_permissions(session, actor.id)
+    ):
+        _clear_impersonator_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="original session has ended; log in again",
+        )
+
+    # The impersonation session and the actor's parked session are both
+    # replaced by the fresh session issued below.
+    await session.execute(
+        update(AuthSession)
+        .where(
+            AuthSession.session_id.in_([current_sid, claims["asid"]]),
+            AuthSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
 
     await record_audit(
         session,

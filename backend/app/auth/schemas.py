@@ -48,6 +48,9 @@ class UserCreate(CreateUpdateDictModel):
 
 class UserUpdate(CreateUpdateDictModel):
     password: str | None = None
+    # Required by ``UserManager.update`` when ``password`` or ``email``
+    # changes. Never written to the row.
+    current_password: str | None = Field(default=None, max_length=256)
     email: EmailStr | None = None
     is_active: bool | None = None
     is_verified: bool | None = None
@@ -55,6 +58,16 @@ class UserUpdate(CreateUpdateDictModel):
     full_name: str | None = None
     phone: str | None = None
     preferred_language: Language | None = None
+
+    def create_update_dict(self):
+        data = super().create_update_dict()
+        data.pop("current_password", None)
+        return data
+
+    def create_update_dict_superuser(self):
+        data = super().create_update_dict_superuser()
+        data.pop("current_password", None)
+        return data
 
 
 class InviteCreate(BaseModel):

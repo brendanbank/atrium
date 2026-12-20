@@ -368,8 +368,8 @@ def test_a_value_sets():
 
 def test_prod_refuses_the_dev_default_key(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "prod")
-    monkeypatch.setenv("APP_SECRET_KEY", "not-a-default")
-    monkeypatch.setenv("JWT_SECRET", "not-a-default")
+    monkeypatch.setenv("APP_SECRET_KEY", "prod-app-secret-not-a-default-0123456789")
+    monkeypatch.setenv("JWT_SECRET", "prod-jwt-secret-not-a-default-0123456789")
     monkeypatch.setenv("SECRET_ENCRYPTION_KEY", "00" * 32)
     with pytest.raises(ValueError, match="SECRET_ENCRYPTION_KEY is still the dev"):
         Settings()
@@ -377,8 +377,8 @@ def test_prod_refuses_the_dev_default_key(monkeypatch):
 
 def test_prod_accepts_a_real_key(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "prod")
-    monkeypatch.setenv("APP_SECRET_KEY", "not-a-default")
-    monkeypatch.setenv("JWT_SECRET", "not-a-default")
+    monkeypatch.setenv("APP_SECRET_KEY", "prod-app-secret-not-a-default-0123456789")
+    monkeypatch.setenv("JWT_SECRET", "prod-jwt-secret-not-a-default-0123456789")
     monkeypatch.setenv("SECRET_ENCRYPTION_KEY", KEY_A)
     assert Settings().secret_encryption_key == KEY_A
 

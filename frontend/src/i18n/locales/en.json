@@ -191,7 +191,10 @@
     "deleteAccountConfirm": "Delete account",
     "deleteAccountCancel": "Cancel",
     "deleteAccountWrongPassword": "Wrong password.",
-    "deleteAccountFailed": "Could not delete the account."
+    "deleteAccountFailed": "Could not delete the account.",
+    "currentPassword": "Current password",
+    "currentPasswordRequired": "Enter your current password to make this change.",
+    "currentPasswordInvalid": "Your current password is incorrect."
   },
   "admin": {
     "saved": "Saved",

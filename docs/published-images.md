@@ -376,7 +376,13 @@ runtime by serving a JS bundle that atrium dynamically imports on boot.
 ### How the loader works
 
 1. Set `system.host_bundle_url` via the admin UI (or write directly to
-   `app_settings`). Example: `/host/main.js`.
+   `app_settings`). Example: `/host/main.js`. The admin API only accepts
+   a same-origin path (`/...`, no scheme, no `//`): the bundle runs as
+   JavaScript in every browser, super_admins included, so an admin must
+   not be able to point it at a server they control. A dev-server URL
+   such as `http://localhost:5174/main.js` still works when written
+   directly (the hello-world `seed_host_bundle` script does this), and
+   is left alone by later admin saves that don't change it.
 2. On SPA boot, atrium fetches `/app-config`, reads `host_bundle_url`,
    and `await import(url)` before mounting React.
 3. The host bundle's import-time side-effects call
@@ -777,6 +783,26 @@ docker compose exec api alembic -c /opt/host_app/alembic.ini upgrade head  # hos
 
 **Rollback**: tag the previous `X.Y.Z` and re-deploy. Images are immutable
 once published.
+
+**Client IP behind a proxy**: the image sets
+`FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`,
+so uvicorn takes the client address from `X-Forwarded-For` when the
+request comes from a private-network proxy. The auth rate limits and
+the audit log key on that address. If your proxy is not atrium's
+`infra/proxy` nginx, make it *set* `X-Forwarded-For` to the client
+address rather than append to a client-supplied header, and narrow
+`FORWARDED_ALLOW_IPS` to the proxy's address if anything else on those
+ranges can reach the api directly.
+
+**Secrets in prod**: `APP_SECRET_KEY` and `JWT_SECRET` must be at least
+32 characters and must not contain `change-me`; the api refuses to
+start otherwise. Generate them with `openssl rand -hex 32`.
+
+**Email templates** render in Jinja's sandbox. Host code that sends
+email through `send_and_log` / `enqueue_and_log` should pass plain
+values (use `app.email.sender.user_context(user)` for a user), not ORM
+objects: templates are admin-editable, and a model instance exposes
+every column, including `hashed_password`.
 
 **Health endpoints**: the api image exposes `/healthz`, `/readyz`, and
 `/health`. The worker has no HTTP port — disable healthchecks on it in

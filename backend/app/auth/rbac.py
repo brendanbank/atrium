@@ -224,3 +224,88 @@ async def assign_role(
             user_id=user_id, role_id=role_id
         )
     )
+
+
+# ---------- privilege-escalation guards ----------
+#
+# The rule behind all of these: nobody can grant, edit or act on more
+# authority than they hold themselves. Without it the stock ``admin``
+# role (everything except ``user.impersonate``) reaches super_admin in
+# one hop: by editing a role it holds, by inviting itself with
+# ``super_admin``, by making ``super_admin`` the signup default, or by
+# taking over a super_admin's account through the user-admin routes.
+# ``actor_perms`` should be ``Principal.permissions`` so a narrowly
+# scoped PAT is bounded by its scopes, not its owner's full set.
+
+
+def _forbid(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def ensure_permissions_held(
+    actor_perms: frozenset[str] | set[str], needed: set[str], what: str
+) -> None:
+    """403 unless every permission in ``needed`` is in ``actor_perms``."""
+    missing = set(needed) - set(actor_perms)
+    if missing:
+        raise _forbid(f"cannot {what}: missing {sorted(missing)}")
+
+
+async def role_permissions_by_code(
+    session: AsyncSession, codes: list[str] | set[str]
+) -> dict[str, set[str]]:
+    """Map each role code to its permission set; 422 on an unknown code."""
+    codes = set(codes)
+    rows = (
+        await session.execute(select(Role.id, Role.code).where(Role.code.in_(codes)))
+    ).all()
+    found = {code: rid for rid, code in rows}
+    unknown = codes - set(found)
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"unknown role codes: {sorted(unknown)}",
+        )
+    perms: dict[str, set[str]] = {code: set() for code in codes}
+    if found:
+        perm_rows = (
+            await session.execute(
+                select(role_permissions.c.role_id, role_permissions.c.permission_code)
+                .where(role_permissions.c.role_id.in_(found.values()))
+            )
+        ).all()
+        by_id = {rid: code for code, rid in found.items()}
+        for rid, pcode in perm_rows:
+            perms[by_id[rid]].add(pcode)
+    return perms
+
+
+async def ensure_can_grant_roles(
+    session: AsyncSession,
+    actor_perms: frozenset[str] | set[str],
+    role_codes: list[str] | set[str],
+) -> None:
+    """403 unless the actor holds every permission the roles carry."""
+    perms = await role_permissions_by_code(session, role_codes)
+    needed = set().union(*perms.values()) if perms else set()
+    ensure_permissions_held(actor_perms, needed, "grant these roles")
+
+
+async def ensure_can_manage_user(
+    session: AsyncSession,
+    actor_perms: frozenset[str] | set[str],
+    target_user_id: int,
+) -> None:
+    """403 when the target holds permissions the actor lacks.
+
+    Covers every admin action on another account (edit, password
+    reset, 2FA reset, delete): an admin must not be able to take over
+    or remove a super_admin.
+    """
+    target_perms = await get_user_permissions(session, target_user_id)
+    missing = set(target_perms) - set(actor_perms)
+    if missing:
+        raise _forbid(
+            "cannot manage a user who holds permissions you don't: "
+            f"{sorted(missing)}"
+        )

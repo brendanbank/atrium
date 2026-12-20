@@ -41,6 +41,19 @@ import {
 } from '@/hooks/useWebAuthn';
 import { updateMe, type CurrentUser, type Language } from '@/lib/auth';
 
+
+/** True when the API refused a password or email change because the
+ * current password was missing or wrong. */
+function isCurrentPasswordError(err: unknown): boolean {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })
+    .response?.data?.detail;
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    (detail as { code?: string }).code === 'current_password_invalid'
+  );
+}
+
 export function ProfilePage() {
   const { t, i18n } = useTranslation();
   const { data: me, isLoading } = useMe();
@@ -71,12 +84,20 @@ export function ProfilePage() {
       phone: '',
       email: '',
       preferred_language: 'en' as Language,
+      // Only sent, and only required, when the email changes.
+      current_password: '',
     },
     validate: {
       email: (v) => (/^\S+@\S+\.\S+$/.test(v) ? null : t('login.invalidEmail')),
       full_name: (v) => (v.trim().length > 0 ? null : t('profile.nameRequired')),
+      current_password: (v, values) =>
+        values.email.trim().toLowerCase() !== (me?.email ?? '').toLowerCase() && !v
+          ? t('profile.currentPasswordRequired')
+          : null,
     },
   });
+  const emailChanged =
+    profileForm.values.email.trim().toLowerCase() !== (me?.email ?? '').toLowerCase();
 
   useEffect(() => {
     if (me) {
@@ -91,6 +112,7 @@ export function ProfilePage() {
         phone: me.phone ?? '',
         email: me.email,
         preferred_language: me.preferred_language,
+        current_password: '',
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,7 +121,7 @@ export function ProfilePage() {
   const updateProfile = useMutation<
     CurrentUser,
     Error,
-    Partial<CurrentUser>
+    Parameters<typeof updateMe>[0]
   >({
     mutationFn: (payload) => updateMe(payload),
     onSuccess: (updated) => {
@@ -113,22 +135,27 @@ export function ProfilePage() {
       if (updated.preferred_language !== i18n.language) {
         i18n.changeLanguage(updated.preferred_language);
       }
+      profileForm.setFieldValue('current_password', '');
       notifications.show({
         color: 'teal',
         message: t('profile.savedProfile'),
       });
     },
-    onError: () => {
+    onError: (err) => {
       notifications.show({
         color: 'red',
-        message: t('profile.saveFailed'),
+        message: isCurrentPasswordError(err)
+          ? t('profile.currentPasswordInvalid')
+          : t('profile.saveFailed'),
       });
     },
   });
 
   const passwordForm = useForm({
-    initialValues: { password: '', confirm: '' },
+    initialValues: { current_password: '', password: '', confirm: '' },
     validate: {
+      current_password: (v) =>
+        v ? null : t('profile.currentPasswordRequired'),
       password: (v) =>
         v.length >= 8 ? null : t('acceptInvite.passwordTooShort'),
       confirm: (v, values) =>
@@ -137,21 +164,25 @@ export function ProfilePage() {
   });
 
   const [changingPassword, setChangingPassword] = useState(false);
-  const changePassword = passwordForm.onSubmit(async ({ password }) => {
+  const changePassword = passwordForm.onSubmit(async ({ current_password, password }) => {
     setChangingPassword(true);
     try {
-      await updateMe({ password });
+      await updateMe({ password, current_password });
       passwordForm.reset();
       notifications.show({
         color: 'teal',
         message: t('profile.savedPassword'),
       });
     } catch (err) {
-      const resp = (err as { response?: { data?: { detail?: string } } })
-        .response;
+      const detail = (err as { response?: { data?: { detail?: unknown } } })
+        .response?.data?.detail;
       notifications.show({
         color: 'red',
-        message: resp?.data?.detail ?? t('profile.saveFailed'),
+        message: isCurrentPasswordError(err)
+          ? t('profile.currentPasswordInvalid')
+          : typeof detail === 'string'
+            ? detail
+            : t('profile.saveFailed'),
       });
     } finally {
       setChangingPassword(false);
@@ -189,7 +220,13 @@ export function ProfilePage() {
       <Title order={2}>{t('profile.title')}</Title>
 
       <Paper withBorder p="sm" radius="md">
-        <form onSubmit={profileForm.onSubmit((values) => updateProfile.mutate(values))}>
+        <form
+          onSubmit={profileForm.onSubmit(({ current_password, ...values }) =>
+            updateProfile.mutate(
+              emailChanged ? { ...values, current_password } : values,
+            ),
+          )}
+        >
           <Stack gap={6}>
             <InlineField label={t('profile.fullName')} required>
               <TextInput
@@ -207,6 +244,15 @@ export function ProfilePage() {
                 {...profileForm.getInputProps('email')}
               />
             </InlineField>
+            {emailChanged && (
+              <InlineField label={t('profile.currentPassword')} required>
+                <PasswordInput
+                  required
+                  autoComplete="current-password"
+                  {...profileForm.getInputProps('current_password')}
+                />
+              </InlineField>
+            )}
             <InlineField label={t('common.language')}>
               <Select
                 data={[
@@ -238,6 +284,13 @@ export function ProfilePage() {
         </Title>
         <form onSubmit={changePassword}>
           <Stack gap={6}>
+            <InlineField label={t('profile.currentPassword')} required>
+              <PasswordInput
+                required
+                autoComplete="current-password"
+                {...passwordForm.getInputProps('current_password')}
+              />
+            </InlineField>
             <InlineField label={t('resetPassword.newPassword')} required>
               <PasswordInput
                 required

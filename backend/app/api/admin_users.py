@@ -22,7 +22,12 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.manager import UserManager, get_user_manager
-from app.auth.rbac import get_user_permissions, require_perm
+from app.auth.principal import Principal
+from app.auth.rbac import (
+    current_principal,
+    ensure_can_manage_user,
+    require_perm,
+)
 from app.auth.schemas import UserRead
 from app.db import get_session
 from app.host_sdk.user_deletion import run_pre_user_delete_hooks
@@ -112,11 +117,16 @@ async def update_user(
     user_id: int,
     payload: UserAdminUpdate,
     owner: User = Depends(require_perm("user.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> UserAdminRead:
     target = await session.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    if target.id != owner.id:
+        # Changing a super_admin's email, roles or active flag is how an
+        # admin would take the account over; refuse targets above you.
+        await ensure_can_manage_user(session, principal.permissions, target.id)
 
     # Guardrail: don't let an admin lock themselves out.
     if target.id == owner.id and payload.is_active is False:
@@ -176,7 +186,9 @@ async def update_user(
             # ticking the box.
             to_add = desired - current
             if to_add:
-                actor_perms = await get_user_permissions(session, owner.id)
+                # The principal's set, so a scoped PAT can't grant roles
+                # beyond its scopes even when its owner could.
+                actor_perms = set(principal.permissions)
                 role_perm_rows = (
                     await session.execute(
                         select(rp.c.role_id, rp.c.permission_code).where(
@@ -257,6 +269,7 @@ async def update_user(
 async def admin_trigger_password_reset(
     user_id: int,
     owner: User = Depends(require_perm("user.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
     user_manager: UserManager = Depends(get_user_manager),
 ) -> dict[str, str]:
@@ -270,6 +283,7 @@ async def admin_trigger_password_reset(
     target = await session.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    await ensure_can_manage_user(session, principal.permissions, target.id)
     if not target.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -284,7 +298,7 @@ async def admin_trigger_password_reset(
     # attack into something the target sees before the link is used.
     # Wrapped in try/except so an SMTP hiccup can't roll back the
     # audit row — the reset link is the primary action.
-    from app.email.sender import send_and_log
+    from app.email.sender import send_and_log, user_context
 
     try:
         await send_and_log(
@@ -292,8 +306,8 @@ async def admin_trigger_password_reset(
             template="admin_password_reset_notice",
             to=[target.email],
             context={
-                "user": target,
-                "admin": owner,
+                "user": user_context(target),
+                "admin": user_context(owner),
                 "recipient": {
                     "email": target.email.lower(),
                     "full_name": target.full_name or "",
@@ -324,6 +338,7 @@ async def admin_trigger_password_reset(
 async def delete_user_permanent(
     user_id: int,
     owner: User = Depends(require_perm("user.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Hard-delete a user account.
@@ -344,6 +359,7 @@ async def delete_user_permanent(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="you cannot delete your own account",
         )
+    await ensure_can_manage_user(session, principal.permissions, user_id)
 
     target = await session.get(User, user_id)
     if target is None:

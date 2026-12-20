@@ -16,7 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.manager import UserManager, get_user_manager
-from app.auth.rbac import assign_role, require_perm
+from app.auth.principal import Principal
+from app.auth.rbac import assign_role, current_principal, ensure_can_grant_roles, require_perm
 from app.auth.schemas import InviteAccept, InviteCreate, InviteCreated, InviteRead
 from app.db import get_session
 from app.email.sender import send_and_log
@@ -36,8 +37,15 @@ def _issue_token() -> str:
 async def create_invite(
     payload: InviteCreate,
     owner: User = Depends(require_perm("user.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> UserInvite:
+    # Invited roles go through the same rule as granting a role
+    # directly: unknown codes are refused, and so is any role carrying
+    # a permission the inviter doesn't hold (an admin inviting a second
+    # address of their own as super_admin).
+    await ensure_can_grant_roles(session, principal.permissions, payload.role_codes)
+
     # Reject duplicate active invites for the same email
     existing = (
         await session.execute(
@@ -98,7 +106,6 @@ async def create_invite(
         email=invite.email,
         role_codes=invite.role_codes,
         expires_at=invite.expires_at.isoformat(),
-        token=invite.token,
     )
 
     # Deliver the acceptance link by email. Wrapped in try/except so a
@@ -114,7 +121,12 @@ async def create_invite(
             template="invite",
             to=[invite.email],
             context={
-                "invite": invite,
+                "invite": {
+                    "email": invite.email,
+                    "full_name": invite.full_name,
+                    "role_codes": list(invite.role_codes or []),
+                    "expires_at": invite.expires_at,
+                },
                 "invited_by_name": owner.full_name,
                 "accept_url": accept_url,
                 "expires_on": invite.expires_at.strftime("%Y-%m-%d %H:%M UTC"),
