@@ -43,8 +43,13 @@ from app.api.version import router as version_router
 from app.api.webauthn import router as webauthn_router
 from app.auth.backend import auth_backend
 from app.auth.pat_middleware import PATAuthMiddleware
+from app.auth.rbac import _sid_from_request
 from app.auth.schemas import UserRead, UserUpdate
-from app.auth.users import fastapi_users, require_admin
+from app.auth.users import (
+    fastapi_users,
+    require_admin,
+    require_full_session_for_writes,
+)
 from app.logging import configure_logging, log
 from app.models.auth import User
 from app.services.audit import set_impersonator
@@ -73,7 +78,9 @@ class ImpersonationAuditMiddleware(BaseHTTPMiddleware):
         token = request.cookies.get(IMPERSONATOR_COOKIE)
         if token:
             try:
-                actor_id = _read_impersonator(token)
+                actor_id = _read_impersonator(
+                    token, _sid_from_request(request)
+                )
             except Exception:
                 # Stale or tampered cookie — ignore, continue as a
                 # normal session. Log at debug level only; every
@@ -204,6 +211,7 @@ def create_app() -> FastAPI:
         fastapi_users.get_users_router(UserRead, UserUpdate),
         prefix="/users",
         tags=["users"],
+        dependencies=[Depends(require_full_session_for_writes)],
     )
 
     api_router.include_router(app_config_public_router)

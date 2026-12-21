@@ -93,6 +93,16 @@ async def soft_delete_user(
         )
         .values(revoked_at=now)
     )
+    # Tokens too: they are checked against ``is_active`` only, so
+    # reinstating the account during the grace window would otherwise
+    # bring every old token back to life.
+    from app.models.auth_token import AuthToken
+
+    await session.execute(
+        update(AuthToken)
+        .where(AuthToken.user_id == user.id, AuthToken.revoked_at.is_(None))
+        .values(revoked_at=now, revoke_reason="account deleted")
+    )
 
     brand = await get_namespace(session, "brand")
     support_email = getattr(brand, "support_email", None) or ""

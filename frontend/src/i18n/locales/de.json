@@ -191,7 +191,10 @@
     "deleteAccountConfirm": "Konto löschen",
     "deleteAccountCancel": "Abbrechen",
     "deleteAccountWrongPassword": "Falsches Passwort.",
-    "deleteAccountFailed": "Das Konto konnte nicht gelöscht werden."
+    "deleteAccountFailed": "Das Konto konnte nicht gelöscht werden.",
+    "currentPassword": "Aktuelles Passwort",
+    "currentPasswordRequired": "Geben Sie Ihr aktuelles Passwort ein, um dies zu ändern.",
+    "currentPasswordInvalid": "Ihr aktuelles Passwort ist falsch."
   },
   "admin": {
     "saved": "Gespeichert",

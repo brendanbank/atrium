@@ -68,9 +68,11 @@ test.describe('Profile flows', () => {
       // the actual ``<input>`` inside a wrapper; anchor on the
       // ``[type=password]`` selector instead of getByLabel which can
       // resolve to the wrapper depending on Mantine's DOM shape.
+      // Order: current password, new password, confirm.
       const pwInputs = userPage.locator('input[type="password"]');
-      await pwInputs.nth(0).fill(newPassword);
+      await pwInputs.nth(0).fill(fresh.password);
       await pwInputs.nth(1).fill(newPassword);
+      await pwInputs.nth(2).fill(newPassword);
       // ``.click()`` doesn't await the network request the click triggers,
       // so probing /auth/jwt/login immediately afterwards races the
       // password PATCH — on a slow Docker network the login lands before

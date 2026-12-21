@@ -123,7 +123,7 @@ jobs:
           NUMBER=$(jq -r '.number' <<<"$PR_JSON")
           HEAD_OID=$(jq -r '.headRefOid' <<<"$PR_JSON")
           HAS_LABEL=$(jq -r '[.labels[].name] | index("dependabot-automerge") != null' <<<"$PR_JSON")
-          IS_DEPENDABOT=$(jq -r '(.author.login // "") | test("dependabot")' <<<"$PR_JSON")
+          IS_DEPENDABOT=$(jq -r '(.author.login // "") as $a | ($a == "app/dependabot" or $a == "dependabot[bot]")' <<<"$PR_JSON")
 
           if [ "$HAS_LABEL" != "true" ]; then
             echo "PR #$NUMBER not labelled dependabot-automerge (likely a major bump); leaving for review."

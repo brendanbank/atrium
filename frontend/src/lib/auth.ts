@@ -93,7 +93,14 @@ export async function logout(): Promise<void> {
   await api.post('/auth/jwt/logout');
 }
 
-export async function updateMe(payload: Partial<Pick<CurrentUser, 'full_name' | 'phone' | 'preferred_language' | 'email'>> & { password?: string }): Promise<CurrentUser> {
+// ``current_password`` is required by the API when ``password`` or
+// ``email`` changes.
+export async function updateMe(
+  payload: Partial<Pick<CurrentUser, 'full_name' | 'phone' | 'preferred_language' | 'email'>> & {
+    password?: string;
+    current_password?: string;
+  },
+): Promise<CurrentUser> {
   const { data } = await api.patch<CurrentUser>('/users/me', payload);
   return data;
 }

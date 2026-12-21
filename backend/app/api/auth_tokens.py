@@ -357,12 +357,15 @@ async def update_token(
             row.scopes = new_scopes
 
     if payload.clear_expiry:
-        if row.expires_at is not None:
+        # "No expiry" still honours the operator's lifetime cap, the same
+        # way token creation does; otherwise this was a way around it.
+        new_expiry = _cap_expires_at(None, cfg.max_lifetime_days)
+        if new_expiry != row.expires_at:
             diff["expires_at"] = {
                 "from": row.expires_at,
-                "to": None,
+                "to": new_expiry,
             }
-            row.expires_at = None
+            row.expires_at = new_expiry
     elif payload.expires_at is not None:
         capped = _cap_absolute_expires_at(
             payload.expires_at, cfg.max_lifetime_days

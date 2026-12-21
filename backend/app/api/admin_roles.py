@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.rbac import require_perm
+from app.auth.principal import Principal
+from app.auth.rbac import current_principal, ensure_permissions_held, require_perm
 from app.db import get_session
 from app.models.auth import User
 from app.models.rbac import Permission, Role, role_permissions
@@ -112,6 +113,7 @@ async def list_roles(
 async def create_role(
     payload: RoleCreate,
     owner: User = Depends(require_perm("role.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> RoleRead:
     clash = (
@@ -123,6 +125,11 @@ async def create_role(
             detail=f"a role with code '{payload.code}' already exists",
         )
     await _validate_permissions(session, payload.permissions)
+    ensure_permissions_held(
+        principal.permissions,
+        set(payload.permissions),
+        "create a role with permissions you don't hold",
+    )
 
     role = Role(code=payload.code, name=payload.name, is_system=False)
     session.add(role)
@@ -157,11 +164,28 @@ async def update_role(
     role_id: int,
     payload: RoleUpdate,
     owner: User = Depends(require_perm("role.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> RoleRead:
     role = await session.get(Role, role_id)
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+    # Only roles entirely within the actor's own authority are
+    # editable, and only towards permissions the actor holds. That
+    # stops an admin from adding ``user.impersonate`` to a role they
+    # hold, or emptying ``super_admin``.
+    ensure_permissions_held(
+        principal.permissions,
+        {p.code for p in role.permissions},
+        "edit a role that carries permissions you don't hold",
+    )
+    if payload.permissions is not None:
+        ensure_permissions_held(
+            principal.permissions,
+            set(payload.permissions),
+            "grant permissions you don't hold",
+        )
 
     # System roles keep their name (it's semantic — renaming "Owner"
     # would confuse every future migration author). Permissions are
@@ -225,11 +249,17 @@ async def update_role(
 async def delete_role(
     role_id: int,
     owner: User = Depends(require_perm("role.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     role = await session.get(Role, role_id)
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    ensure_permissions_held(
+        principal.permissions,
+        {p.code for p in role.permissions},
+        "delete a role that carries permissions you don't hold",
+    )
     if role.is_system:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

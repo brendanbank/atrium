@@ -173,8 +173,8 @@ permission set is the union over those roles' `role_permissions`.
 **Three system roles** seeded by `0001_atrium_init`:
 
 - `super_admin` — every permission, including `user.impersonate`. The
-  privilege-escalation guard in `admin_users.update` prevents anyone
-  *not* already super_admin from granting it.
+  privilege-escalation guards (below) prevent anyone *not* already
+  super_admin from granting it.
 - `admin` — every permission *except* `user.impersonate`.
 - `user` — no permissions. Host apps grant their own. This is also
   the default role assigned to fresh self-serve signups (via
@@ -189,6 +189,19 @@ permission set is the union over those roles' `role_permissions`.
 - `email_template.manage`
 - `app_setting.manage` — gates the entire `/admin/app-config` surface
   (Branding, System, Translations tabs).
+
+**Privilege-escalation rule**: nobody can grant, edit or act on more
+authority than they hold. The helpers live in `app.auth.rbac`:
+`ensure_permissions_held` (role create / edit / delete),
+`ensure_can_grant_roles` (invites, service accounts, the signup default
+role) and `ensure_can_manage_user` (admin edit, password reset, 2FA
+reset and hard delete of another user). Pass them
+`Principal.permissions` from `current_principal`, not the owner's full
+set, so a scoped PAT stays inside its scopes. Any new route that grants
+a role or acts on another account must call one of them; without it
+the stock `admin` role reaches super_admin in one hop. The
+`admin_users.update` `role_ids` guard predates these and follows the
+same rule.
 
 **API gating**: every router uses `require_perm("…")` from
 `app.auth.rbac`. `require_admin` exists in `app.auth.users` as a
@@ -336,6 +349,40 @@ Auth cookies: `atrium_auth` (the JWT carrying `sid`) and
 `atrium_impersonator` (the actor cookie when a super_admin is
 viewing-as someone). The `sid` lookup against `auth_sessions` makes
 logout, logout-all, and admin revocation real (not JWT-stateless).
+The impersonator cookie carries `tsid` (the impersonation session) and
+`asid` (the actor's own session); it is ignored unless `tsid` matches
+the current `atrium_auth` session, and `/impersonate/stop` refuses
+unless `asid` is still live and fully verified. Starting an
+impersonation needs a browser session (`require_cookie_auth`).
+
+**Which user dependency to use:**
+
+- `current_user` — full session (or PAT). The default.
+- `current_user_partial` — password-only session allowed. Only for the
+  2FA *challenge* routes (`/verify`, `/state`, email-OTP `/request`,
+  WebAuthn `/authenticate/*`).
+- `current_user_enrolling` — for routes that add, confirm or remove a
+  factor. A partial session passes only while the user has no
+  confirmed factor (first enrolment); otherwise it 403s
+  `totp_required`. Using `current_user_partial` here lets anyone with
+  the password register their own authenticator and skip 2FA.
+- `require_cookie_auth` — browser sessions only, no PATs. Used on PAT
+  management, impersonation, and the self-service security routes
+  (factor list/delete, email-OTP disable, sessions, logout-all,
+  self-delete).
+
+fastapi-users' `/users` router authenticates with its own partial-
+session dependency, so `main.py` mounts it with
+`require_full_session_for_writes`: `GET /users/me` works mid-login,
+`PATCH /users/me` needs a full session. `UserManager.update` also
+requires `current_password` whenever `password` or `email` changes, and
+`on_after_update` / `on_after_reset_password` revoke the user's other
+sessions.
+
+Wrong 2FA codes are capped per user (`TWO_FACTOR_MAX_FAILURES` in
+`services/rate_limit.py`, 5 per 5 minutes, then 429
+`too_many_attempts`). The counter is in-process; the conftest resets
+it between tests.
 
 Tests that need the real 2FA gate carry
 `pytestmark = pytest.mark.real_2fa`; everything else auto-passes via
@@ -975,6 +1022,18 @@ Failure modes that still apply to atrium:
     bell was enough to exhaust the pool and 500 every endpoint
     (issue #246). Streaming routes must use `current_user_streaming`
     (releases the session before the body runs), never `current_user`.
+18. **Email templates are admin-written code.** They render in Jinja's
+    `ImmutableSandboxedEnvironment`; a plain `Environment` let anyone
+    with `email_template.manage` run commands on the server through
+    `{{ cycler.__init__.__globals__.os... }}`. The sandbox blocks dunder
+    access, not ordinary attributes, so pass templates plain dicts
+    (`email.sender.user_context(user)`), never ORM rows.
+19. **The API sees the client IP only through the proxy.** nginx sets
+    `X-Forwarded-For` to the client it trusts, and uvicorn honours it
+    only from `FORWARDED_ALLOW_IPS` (the image defaults it to the
+    private ranges). Without that, every request carries the proxy's
+    address and the per-IP auth rate limits become one global bucket
+    that anyone can exhaust.
 
 ## Session expectations for an AI assistant
 

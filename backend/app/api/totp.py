@@ -29,8 +29,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.backend import _now_naive
-from app.auth.rbac import require_perm
-from app.auth.users import current_user_partial
+from app.auth.principal import Principal
+from app.auth.rbac import current_principal, ensure_can_manage_user, require_perm
+from app.auth.users import current_user_enrolling, current_user_partial
 from app.db import get_session
 from app.models.auth import User
 from app.models.auth_session import AuthSession
@@ -38,6 +39,10 @@ from app.models.email_otp import UserEmailOTP
 from app.models.user_totp import UserTOTP
 from app.models.webauthn import WebAuthnCredential
 from app.services.audit import record as record_audit
+from app.services.rate_limit import (
+    enforce_two_factor_attempt_limit,
+    record_two_factor_failure,
+)
 from app.services.totp import (
     generate_secret,
     provisioning_uri,
@@ -157,7 +162,7 @@ async def get_state(
 
 @router.post("/setup", response_model=TOTPSetupResponse)
 async def setup(
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> TOTPSetupResponse:
     """Issue a fresh secret. Idempotent while enrollment is incomplete;
@@ -189,7 +194,7 @@ async def setup(
 async def confirm(
     payload: TOTPCodePayload,
     request: Request,
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Validate the first code, mark enrollment complete, and flip the
@@ -207,7 +212,9 @@ async def confirm(
             detail="TOTP already enrolled",
         )
 
+    enforce_two_factor_attempt_limit(user.id)
     if not verify_code(totp.secret, payload.code):
+        record_two_factor_failure(user.id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid code",
@@ -253,7 +260,9 @@ async def verify(
             detail="TOTP not enrolled",
         )
 
+    enforce_two_factor_attempt_limit(user.id)
     if not verify_code(totp.secret, payload.code):
+        record_two_factor_failure(user.id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="invalid code",
@@ -279,7 +288,7 @@ async def verify(
 
 @router.post("/disable", status_code=status.HTTP_204_NO_CONTENT)
 async def disable(
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """User-initiated opt-out for authenticator-app TOTP. Refuses if
@@ -333,6 +342,7 @@ async def disable(
 async def admin_reset(
     user_id: int,
     actor: User = Depends(require_perm("user.totp.reset")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Wipe a user's enrollment so they re-enroll on next login.
@@ -343,6 +353,9 @@ async def admin_reset(
     target = await session.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    # Wiping a super_admin's factors is step one of taking the account
+    # over; only someone holding everything the target holds may do it.
+    await ensure_can_manage_user(session, principal.permissions, target.id)
 
     await session.execute(
         delete(UserTOTP).where(UserTOTP.user_id == user_id)

@@ -170,6 +170,14 @@ ENV ATRIUM_VERSION=${ATRIUM_VERSION} \
 
 USER app
 
+# uvicorn takes the client address from X-Forwarded-For only when the
+# TCP peer is in this list. The default (127.0.0.1) never matches the
+# proxy container, so every request looked like it came from the proxy
+# and the per-IP auth rate limits became one bucket shared by all
+# users. The proxy reaches the API over a private Docker network; set
+# FORWARDED_ALLOW_IPS to your proxy's address to narrow this further.
+ENV FORWARDED_ALLOW_IPS="127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://localhost:8000/api/healthz || exit 1

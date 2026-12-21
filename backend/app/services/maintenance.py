@@ -21,6 +21,7 @@ on every static request when maintenance is off (the common case).
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Final
 
 import jwt
@@ -131,7 +132,13 @@ async def _is_super_admin(token: str | None) -> bool:
                 select(AuthSession).where(AuthSession.session_id == session_id)
             )
         ).scalar_one_or_none()
-        if sess is None or sess.revoked_at is not None:
+        if (
+            sess is None
+            or sess.revoked_at is not None
+            or not sess.totp_passed
+            or sess.user_id != int(user_id)
+            or sess.expires_at <= datetime.now(UTC).replace(tzinfo=None)
+        ):
             return False
         # super_admin is the only role we care about for the bypass.
         result = await session.execute(

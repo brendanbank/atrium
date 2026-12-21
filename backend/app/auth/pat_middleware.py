@@ -56,7 +56,7 @@ from app.auth.pat_hashing import verify_token
 from app.auth.principal import SCOPE_KEY, Principal
 from app.auth.rbac import get_user_permissions
 from app.db import get_session_factory
-from app.logging import log
+from app.logging import _redact_value, log
 from app.models.auth import User
 from app.models.auth_token import AuthToken
 from app.services.audit import record as record_audit
@@ -201,7 +201,9 @@ class PATAuthMiddleware(BaseHTTPMiddleware):
                 token_id=None,
                 user_id=None,
                 diff={
-                    "path": request.url.path,
+                    # Redacted: the path holds the live token, and the
+                    # audit log is readable by every audit.read holder.
+                    "path": _redact_value(request.url.path),
                     "ip": _client_ip(request),
                     "user_agent": request.headers.get("user-agent"),
                 },

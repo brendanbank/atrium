@@ -55,7 +55,8 @@ from webauthn.helpers.structs import (
 )
 
 from app.auth.backend import _now_naive
-from app.auth.users import current_user, current_user_partial
+from app.auth.rbac import require_cookie_auth
+from app.auth.users import current_user_enrolling, current_user_partial
 from app.db import get_session
 from app.models.auth import User
 from app.models.auth_session import AuthSession
@@ -175,7 +176,7 @@ class RegisterFinishPayload(BaseModel):
 
 @router.post("/register/begin", response_model=RegisterBeginResponse)
 async def register_begin(
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> RegisterBeginResponse:
     settings = get_settings()
@@ -240,7 +241,7 @@ def _authenticator_selection() -> AuthenticatorSelectionCriteria:
 async def register_finish(
     payload: RegisterFinishPayload,
     request: Request,
-    user: User = Depends(current_user_partial),
+    user: User = Depends(current_user_enrolling),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     challenge = await _consume_challenge(
@@ -435,7 +436,7 @@ class CredentialRead(BaseModel):
 
 @router.get("/credentials", response_model=list[CredentialRead])
 async def list_credentials(
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> list[CredentialRead]:
     rows = (
@@ -462,7 +463,7 @@ async def list_credentials(
 )
 async def delete_credential(
     credential_id: int,
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     row = (

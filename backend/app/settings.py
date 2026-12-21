@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_DEV_SECRET = "dev-insecure-change-me"
+_MIN_SECRET_LENGTH = 32
 # Valid hex so a fresh checkout boots and can read its own dev rows;
 # obviously a placeholder so the prod check below can refuse it.
 _DEFAULT_DEV_FIELD_KEY = "00" * 32
@@ -128,14 +129,28 @@ class Settings(BaseSettings):
                 "makes every encrypted column unrecoverable."
             )
 
-        if self.app_secret_key == _DEFAULT_DEV_SECRET:
-            raise ValueError(
-                "APP_SECRET_KEY is still the dev default; set a real secret in .env"
-            )
-        if self.jwt_secret == _DEFAULT_DEV_SECRET:
-            raise ValueError(
-                "JWT_SECRET is still the dev default; set a real secret in .env"
-            )
+        # Refuse the dev default, the ``.env.example`` placeholder
+        # (anything containing "change-me") and anything short enough to
+        # guess. JWT_SECRET signs every session and impersonation cookie,
+        # so a known value means anyone can mint a super_admin login.
+        for name, value in (
+            ("APP_SECRET_KEY", self.app_secret_key),
+            ("JWT_SECRET", self.jwt_secret),
+        ):
+            if value == _DEFAULT_DEV_SECRET:
+                raise ValueError(
+                    f"{name} is still the dev default; set a real secret in .env"
+                )
+            if "change-me" in value.lower():
+                raise ValueError(
+                    f"{name} is still the .env.example placeholder; set a real "
+                    "secret in .env (`openssl rand -hex 32`)"
+                )
+            if len(value) < _MIN_SECRET_LENGTH:
+                raise ValueError(
+                    f"{name} is shorter than {_MIN_SECRET_LENGTH} characters; "
+                    "generate one with `openssl rand -hex 32`"
+                )
         if "*" in self.cors_allow_origins:
             raise ValueError(
                 "CORS_ALLOW_ORIGINS contains '*' — incompatible with "

@@ -28,8 +28,7 @@ from fastapi_users.password import PasswordHelper
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.rbac import get_user_permissions, require_perm
-from app.auth.users import current_user
+from app.auth.rbac import get_user_permissions, require_cookie_auth, require_perm
 from app.db import get_session
 from app.models.auth import User
 from app.services.account_deletion import soft_delete_user
@@ -49,7 +48,7 @@ class SelfDeleteRequest(BaseModel):
 async def self_delete(
     body: SelfDeleteRequest,
     response: Response,
-    user: User = Depends(current_user),
+    user: User = Depends(require_cookie_auth),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     auth_cfg = await get_namespace(session, "auth")

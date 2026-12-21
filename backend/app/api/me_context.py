@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.impersonate import IMPERSONATOR_COOKIE, _read_impersonator
-from app.auth.rbac import get_user_permissions
+from app.auth.rbac import _sid_from_request, get_user_permissions
 from app.auth.users import current_user
 from app.db import get_session
 from app.models.auth import User
@@ -69,7 +69,7 @@ async def get_me_context(
     token = request.cookies.get(IMPERSONATOR_COOKIE)
     if token:
         try:
-            actor_id = _read_impersonator(token)
+            actor_id = _read_impersonator(token, _sid_from_request(request))
         except Exception:
             # Stale or tampered cookie — ignore rather than fail the
             # whole request; the UI will treat the session as normal.

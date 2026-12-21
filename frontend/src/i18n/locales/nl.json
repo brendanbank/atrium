@@ -191,7 +191,10 @@
     "deleteAccountConfirm": "Account verwijderen",
     "deleteAccountCancel": "Annuleren",
     "deleteAccountWrongPassword": "Onjuist wachtwoord.",
-    "deleteAccountFailed": "Het account kon niet worden verwijderd."
+    "deleteAccountFailed": "Het account kon niet worden verwijderd.",
+    "currentPassword": "Huidig wachtwoord",
+    "currentPasswordRequired": "Vul je huidige wachtwoord in om dit te wijzigen.",
+    "currentPasswordInvalid": "Je huidige wachtwoord is onjuist."
   },
   "admin": {
     "saved": "Opgeslagen",

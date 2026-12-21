@@ -21,7 +21,8 @@ import re
 from html import unescape
 from typing import Any
 
-from jinja2 import BaseLoader, Environment, StrictUndefined
+from jinja2 import BaseLoader, StrictUndefined
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,12 +39,36 @@ from app.models.ops import EmailLog
 # in an owner's inbox. Template authors who genuinely want raw HTML
 # (e.g. a precomposed editor body passed through a context var) can
 # opt out explicitly with ``{{ value | safe }}``.
-_env = Environment(
+#
+# Template source is written by admins through the email-template
+# editor, so it is untrusted code: the sandbox stops a template from
+# walking ``__globals__`` / ``__class__`` to reach ``os`` and run
+# commands on the server (``{{ cycler.__init__.__globals__.os... }}``).
+# A blocked expression raises ``SecurityError``, which ``send_and_log``
+# records as an ordinary render failure. Callers must still pass plain
+# data in ``context``, never ORM rows: the sandbox blocks dunder access,
+# not ordinary attributes like ``user.hashed_password``. Use
+# ``user_context()`` for users.
+_env = ImmutableSandboxedEnvironment(
     loader=BaseLoader(),
     autoescape=True,
     undefined=StrictUndefined,
     keep_trailing_newline=False,
 )
+
+def user_context(user: Any) -> dict[str, Any]:
+    """The fields of a ``User`` an email template may read.
+
+    Templates render admin-authored source, so they get a plain dict,
+    never the ORM row (which carries ``hashed_password`` and friends).
+    """
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name or "",
+        "preferred_language": getattr(user, "preferred_language", None),
+    }
+
 
 _BREAK_RE = re.compile(r"<(br|/p|/li|/h\d|/div)\b[^>]*>", re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")

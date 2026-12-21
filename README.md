@@ -138,9 +138,9 @@ The minimum a fresh deploy needs (see `.env.example` for the rest):
 
 | Var                        | What                                                    |
 | -------------------------- | ------------------------------------------------------- |
-| `APP_SECRET_KEY`           | long random string                                      |
+| `APP_SECRET_KEY`           | `openssl rand -hex 32`; prod refuses placeholders and anything under 32 chars |
 | `APP_BASE_URL`             | public URL the browser hits (used in email links)        |
-| `JWT_SECRET`               | long random string                                      |
+| `JWT_SECRET`               | `openssl rand -hex 32`; prod refuses placeholders and anything under 32 chars |
 | `SECRET_ENCRYPTION_KEY`    | `openssl rand -hex 32` — encrypts host secret columns. **Back it up outside the DB dump**: lose it and those columns are unrecoverable |
 | `MYSQL_*`, `DATABASE_URL`  | DB credentials + DSN                                     |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | per-process connection-pool ceiling (defaults 10 / 20). The api and worker each get their own pool; keep the total under MySQL's `max_connections` |

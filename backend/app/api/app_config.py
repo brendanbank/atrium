@@ -15,13 +15,18 @@ Two surfaces:
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.principal import SCOPE_KEY, Principal
-from app.auth.rbac import require_perm
+from app.auth.rbac import (
+    current_principal,
+    ensure_can_grant_roles,
+    require_perm,
+)
 from app.auth.users import _current_user_or_none
 from app.db import get_session
 from app.models.auth import User
@@ -58,11 +63,62 @@ async def get_admin(
     return await app_config_service.get_all_admin_config(session)
 
 
+# Roles a stranger must never receive just by signing up.
+_FORBIDDEN_SIGNUP_ROLES = {"admin", "super_admin"}
+
+# A same-origin absolute path: ``/host/main.js``, optionally with a
+# query string. No scheme and no ``//`` (protocol-relative) prefix.
+_SAME_ORIGIN_PATH_RE = re.compile(r"^/(?!/)[A-Za-z0-9._~/-]+(\?[A-Za-z0-9._~=&%-]*)?$")
+
+
+async def _check_signup_default_role(
+    session: AsyncSession, principal: Principal, payload: dict[str, Any]
+) -> None:
+    """Every self-serve signup gets this role, so it must exist, must
+    not be an admin role, and must not carry permissions the actor
+    lacks (an admin setting it to ``super_admin`` and signing up)."""
+    code = payload.get("signup_default_role_code", "user")
+    if not isinstance(code, str):
+        return  # left to the Pydantic validation below
+    if code in _FORBIDDEN_SIGNUP_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"'{code}' cannot be the default role for self-serve signups",
+        )
+    await ensure_can_grant_roles(session, principal.permissions, [code])
+
+
+async def _check_host_bundle_url(
+    session: AsyncSession, payload: dict[str, Any]
+) -> None:
+    """The host bundle is imported and run as JavaScript by every
+    visitor, super_admins included. Through this endpoint it may only
+    point at a path on atrium's own origin, so an admin can't load
+    script from a server they control. An existing value written by a
+    deployment script (a dev-server URL, say) is left alone as long as
+    it isn't changed here."""
+    url = payload.get("host_bundle_url")
+    if url in (None, ""):
+        return
+    current = await app_config_service.get_namespace(session, "system")
+    if url == getattr(current, "host_bundle_url", None):
+        return
+    if not isinstance(url, str) or not _SAME_ORIGIN_PATH_RE.match(url):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "host_bundle_url must be a path on this site, such as "
+                "/host/main.js"
+            ),
+        )
+
+
 @admin_router.put("/{namespace}")
 async def put_namespace_endpoint(
     namespace: str,
     payload: dict[str, Any],
     actor: User = Depends(require_perm("app_setting.manage")),
+    principal: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     if namespace not in app_config_service.NAMESPACES:
@@ -70,6 +126,10 @@ async def put_namespace_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"unknown namespace '{namespace}'",
         )
+    if namespace == "auth":
+        await _check_signup_default_role(session, principal, payload)
+    if namespace == "system":
+        await _check_host_bundle_url(session, payload)
     try:
         validated = await app_config_service.put_namespace(
             session, namespace, payload
