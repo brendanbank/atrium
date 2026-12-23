@@ -65,8 +65,12 @@ The factory returns a complete Vite library-mode config: emits a
 single `dist/main.js` that atrium's loader dynamic-imports, inlines
 imported `.css` via runtime `<style>` tags, and defines
 `process.env.NODE_ENV` so the externalised React + TanStack Query
-references resolve. Pass `extraConfig` to layer additional plugins
-or overrides on top.
+references resolve. It also drops the bundler's
+`MODULE_LEVEL_DIRECTIVE` warning for `"use client"` / `"use server"`
+(several hundred per build with Mantine and TanStack Query, harmless
+in a client-only bundle); every other log passes through, including
+to your own `build.rolldownOptions.onLog`. Pass `extraConfig` to layer
+additional plugins or overrides on top.
 
 `vite` and `vite-plugin-css-injected-by-js` are declared as optional
 peer deps; install them as devDependencies in the host's

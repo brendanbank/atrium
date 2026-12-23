@@ -24,6 +24,9 @@
  *  - Defines `process.env.NODE_ENV` so the externalised React +
  *    TanStack Query references resolve in lib-mode builds (Vite's
  *    app-mode auto-replaces this; lib-mode does not).
+ *  - Drops the `MODULE_LEVEL_DIRECTIVE` warning for `"use client"` /
+ *    `"use server"`, which every Mantine and TanStack Query module
+ *    triggers (see `quietDirectivesPlugin`).
  *
  *  Hosts can override anything by passing `extraConfig` (merged into
  *  the returned object) — typical use: a host needing a SVG plugin or
@@ -37,6 +40,37 @@ import { resolve } from 'node:path';
 // import via `await import` so a host that imports the runtime entry
 // at production time isn't forced to install them. Tooling-only entry
 // uses dynamic imports lazily inside the factory.
+
+/** Drop the bundler's `MODULE_LEVEL_DIRECTIVE` warning for
+ *  `"use client"` / `"use server"`.
+ *
+ *  Mantine and TanStack Query mark nearly every module `"use client"`,
+ *  so a host bundle logs several hundred multi-line warning boxes per
+ *  build (about 8,400 lines for the hello-world example). The
+ *  directive only means something to a React Server Components
+ *  bundler; a host bundle is client-only, so dropping it is harmless.
+ *  The noise buries Vite's `built in NNNms.` line, which breaks any
+ *  script that tails the log to see that a watch build finished.
+ *
+ *  Done as a plugin `onLog` hook rather than `build.rolldownOptions.onLog`
+ *  so it works on Vite 5-7 (Rollup) and 8 (Rolldown) alike, and so a
+ *  host's own `onLog` in `extraConfig` still runs: `mergeConfig`
+ *  replaces a function option instead of chaining it. Every other log
+ *  passes through. */
+export function quietDirectivesPlugin(): Record<string, unknown> {
+  return {
+    name: 'atrium-quiet-use-client-directives',
+    onLog(_level: string, log: { code?: string; message?: string }) {
+      if (
+        log.code === 'MODULE_LEVEL_DIRECTIVE' &&
+        /["']use (client|server)["']/.test(log.message ?? '')
+      ) {
+        return false;
+      }
+      return undefined;
+    },
+  };
+}
 
 export interface HostBundleConfigOptions {
   /** Path to the host bundle's entry. Resolved against the directory
@@ -122,7 +156,7 @@ export async function hostBundleConfig(
       'process.env.NODE_ENV': JSON.stringify('production'),
       'process.env': '{}',
     },
-    plugins: [cssPluginFactory()],
+    plugins: [cssPluginFactory(), quietDirectivesPlugin()],
     build: {
       target,
       lib: {
