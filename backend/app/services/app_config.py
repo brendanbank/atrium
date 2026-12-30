@@ -114,7 +114,7 @@ class SystemConfig(BaseModel):
         max_length=500,
     )
     # Plain text. HTML / markdown would invite an XSS surface unless we
-    # ran the value through the existing bleach sanitiser, and the
+    # ran the value through the existing HTML sanitiser, and the
     # textarea is expected to hold one or two short sentences.
     announcement: str | None = Field(default=None, max_length=2000)
     announcement_level: Literal["info", "warning", "critical"] = "info"
