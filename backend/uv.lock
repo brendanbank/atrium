@@ -196,7 +196,7 @@ wheels = [
 
 [[package]]
 name = "atrium-backend"
-version = "0.33.15"
+version = "0.33.16"
 source = { virtual = "." }
 dependencies = [
     { name = "aiomysql" },
