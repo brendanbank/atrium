@@ -119,6 +119,44 @@ git fetch origin --tags && git checkout --detach origin/master
 ./scripts/auto-release.py plan
 ```
 
+## npm advisories Dependabot can't fix (`pnpm-audit-fix.yml`)
+
+Most of atrium's vulnerable npm packages are transitive and held by an
+entry in `pnpm.overrides` (`frontend/package.json`, root
+`package.json`). Dependabot's security updates never edit
+`pnpm.overrides`, so an advisory on one of those packages raises an
+alert but no PR. Even when the declared range already admits the fix,
+a relock alone leaves the lockfile where it is.
+
+`pnpm-audit-fix.yml` runs daily at 05:41 UTC, and on demand with
+`gh workflow run pnpm-audit-fix.yml`. It calls
+`scripts/pnpm-audit-fix.py`, which audits both pnpm projects:
+
+- **Override on the same major:** it raises the floor to the first
+  patched version.
+- **No override:** it runs `pnpm update --depth Infinity`.
+- **Then:** it relocks and dedupes, all with `--lockfile-only
+  --ignore-scripts`.
+
+What it fixed and what still needs a person is in the PR body: an
+advisory with no patched release, a fix on a different major than the
+override, or a dependent that pins the vulnerable range.
+
+It keeps one branch, `pnpm-audit-fix`, and one PR, which a later run
+force-pushes and rewrites. A PR opened with `GITHUB_TOKEN` fires no
+`pull_request` workflow, so the job starts `ci.yml` on the branch with
+`workflow_dispatch`. The checks still show on the PR. Merging and the
+release stay manual: auto-release only ships Dependabot merges.
+
+It needs the repository setting **Allow GitHub Actions to create and
+approve pull requests** (Settings → Actions → General).
+
+Preview a run from a clean checkout, then throw the changes away:
+
+```bash
+./scripts/pnpm-audit-fix.py; git checkout -- package.json pnpm-lock.yaml frontend/
+```
+
 ## Tuning
 
 - **Auto-merge majors too** (CI is comprehensive): drop the

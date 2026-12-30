@@ -13,6 +13,9 @@ on:
       - "**.md"
       - "docs/**"
       - "LICENCE.md"
+  # pnpm-audit-fix.yml opens its PR with GITHUB_TOKEN, which fires no
+  # pull_request event, so it dispatches this workflow on its branch.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
