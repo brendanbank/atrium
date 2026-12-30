@@ -37,7 +37,7 @@ dependencies = [
     "argon2-cffi>=23.1",
     "pyjwt>=2.15.0",
     "python-multipart>=0.0.31",
-    "bleach>=6.4.0",
+    "nh3>=0.3.8",
     "pyotp>=2.9",
     "webauthn>=2.4",
     # Direct, not transitive-via-webauthn/pyjwt: app.host_sdk.crypto is a

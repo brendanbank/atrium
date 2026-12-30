@@ -781,7 +781,7 @@ Rationale and the rejected alternatives are in
 - The email-template body editor is `RichTextField` (a Mantine-themed
   Tiptap wrapper in `src/components/RichTextField.tsx`) — bundled with
   the SPA, no CDN, no license key. Toolbar is restricted to the tag
-  set the backend bleach allow-list permits; anything richer would be
+  set the backend sanitiser (nh3) allow-list permits; anything richer would be
   stripped server-side anyway.
 - Host bundles inject UI fragments via the registry in
   `src/host/registry.ts`: `registerHomeWidget`, `registerRoute`,
